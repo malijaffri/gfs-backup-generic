@@ -4,10 +4,10 @@
 
 # This script is intentionally simple.
 #
-# If your backup workflow differs, feel free to modify the configuration section
-# or the rotation logic to suit your needs. The daily/weekly/monthly handling is
-# deliberately straightforward and can easily be replaced with symlinks,
-# hardlinks, reflinks, snapshots, or any other mechanism.
+# If your backup workflow differs, feel free to modify the rotation logic to
+# suit your needs. The daily/weekly/monthly handling is deliberately
+# straightforward and can easily be replaced with symlinks, hardlinks, reflinks,
+# snapshots, or any other mechanism.
 
 set -eu
 # Set pipefail if it works in a subshell, disregard if unsupported
@@ -17,32 +17,47 @@ set -eu
 usage() {
     cat <<EOF
 Usage:
-    ${0##*/} BACKUP_DIR PROJECT EXTENSION BACKUP_COMMAND
-Example:
+    ${0##*/} BACKUP_DIR PROJECT EXTENSION BACKUP_COMMAND [CONFIG_FILE]
+Examples:
     ${0##*/} ~/backups proj sql.gz 'mysqldump abc | gzip > "\$BACKUP_FILE"'
+    ${0##*/} ~/backups proj sql.gz 'mysqldump abc | gzip > "\$BACKUP_FILE"' /path/to/proj.conf
+    ${0##*/} ~/backups proj sql.gz 'mysqldump abc | gzip > "\$BACKUP_FILE"' "\$(dirname "\$0")"/proj.conf
 
-With the above example command, BACKUP_FILE = ~/backups/proj-daily-YYYY-MM-DD.sql.gz
+With the above example commands, BACKUP_FILE = ~/backups/proj-daily-YYYY-MM-DD.sql.gz
 
 BACKUP_COMMAND is executed using \`sh -c\`, with BACKUP_FILE provided as an environment variable:
     BACKUP_FILE="..." sh -c "\$BACKUP_COMMAND"
 
-Daily/weekly/monthly retention is configured in the "Config" section of the script.
+By default, daily/weekly/monthly retention is configured in the "Default config" \
+section of the script. An optional CONFIG_FILE may override any or all \
+configuration variables on a per-project basis.
 EOF
 }
 
-[ "$#" -eq 4 ] || {
+[ "$#" -ge 4 ] && [ "$#" -le 5 ] || {
     usage >&2
     exit 1
 }
 
-# Config
+# Default config
 WEEKLY_BACKUP_DAY=7    # Sunday. Hint: 1 (Mon) to 7 (Sun)
 MONTHLY_BACKUP_DAY=1   # 1st of every month. Hint: 1 to 31
 KEEP_DAILY_BACKUPS=7   # A full week of daily backups
 KEEP_WEEKLY_BACKUPS=4  # A full month of weekly backups
 KEEP_MONTHLY_BACKUPS=2 # 2 monthly backups
 
-# Args
+# Custom config before anything else
+CONFIG_FILE="${5:-}"
+[ -n "$CONFIG_FILE" ] && {
+    [ -f "$CONFIG_FILE" ] || {
+        printf 'Configuration file not found: %s\n' "$CONFIG_FILE" >&2
+        exit 1
+    }
+    # Load optional per-project configuration overrides.
+    . "$CONFIG_FILE"
+}
+
+# Other args
 BACKUP_DIR="$1"
 PROJECT="$2"
 EXTENSION="$3"
