@@ -1,0 +1,96 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 malijaffri
+
+# This script is intentionally simple.
+#
+# If your backup workflow differs, feel free to modify the configuration section
+# or the rotation logic to suit your needs. The daily/weekly/monthly handling is
+# deliberately straightforward and can easily be replaced with symlinks,
+# hardlinks, reflinks, snapshots, or any other mechanism.
+
+set -eu
+# Set pipefail if it works in a subshell, disregard if unsupported
+# shellcheck disable=SC3040
+(set -o pipefail 2>/dev/null) && set -o pipefail
+
+usage() {
+    cat <<EOF
+Usage:
+    ${0##*/} BACKUP_DIR PROJECT EXTENSION BACKUP_COMMAND
+Example:
+    ${0##*/} ~/backups proj sql.gz 'mysqldump abc | gzip > "\$BACKUP_FILE"'
+
+With the above example command, BACKUP_FILE = ~/backups/proj-daily-YYYY-MM-DD.sql.gz
+
+BACKUP_COMMAND is executed using \`sh -c\`, with BACKUP_FILE provided as an environment variable:
+    BACKUP_FILE="..." sh -c "\$BACKUP_COMMAND"
+
+Daily/weekly/monthly retention is configured in the "Config" section of the script.
+EOF
+}
+
+[ "$#" -eq 4 ] || {
+    usage >&2
+    exit 1
+}
+
+# Config
+WEEKLY_BACKUP_DAY=7    # Sunday. Hint: 1 (Mon) to 7 (Sun)
+MONTHLY_BACKUP_DAY=1   # 1st of every month. Hint: 1 to 31
+KEEP_DAILY_BACKUPS=7   # A full week of daily backups
+KEEP_WEEKLY_BACKUPS=4  # A full month of weekly backups
+KEEP_MONTHLY_BACKUPS=2 # 2 monthly backups
+
+# Args
+BACKUP_DIR="$1"
+PROJECT="$2"
+EXTENSION="$3"
+BACKUP_COMMAND="$4"
+
+# Setup backup dir
+mkdir -p "$BACKUP_DIR"
+
+# Generate timestamps
+DATE_STR="$(date +%Y-%m-%d)" # 2026-07-17
+DAY_OF_WEEK="$(date +%u)"    # 1 (Mon) to 7 (Sun)
+DAY_OF_MONTH="$(date +%d)"   # 01 to 31
+
+# Patterns
+DAILY_PREFIX="${PROJECT}-daily"
+WEEKLY_PREFIX="${PROJECT}-weekly"
+MONTHLY_PREFIX="${PROJECT}-monthly"
+DATE_PATTERN='[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+
+# Create the daily backup
+NEW_BACKUP="${BACKUP_DIR}/${DAILY_PREFIX}-${DATE_STR}.${EXTENSION}"
+BACKUP_FILE="$NEW_BACKUP" sh -c "$BACKUP_COMMAND"
+
+# Weekly Backups
+if [ "$DAY_OF_WEEK" -eq "$WEEKLY_BACKUP_DAY" ]; then
+    cp "$NEW_BACKUP" "${BACKUP_DIR}/${WEEKLY_PREFIX}-${DATE_STR}.${EXTENSION}"
+fi
+
+# Monthly Backups
+if [ "$DAY_OF_MONTH" -eq "$MONTHLY_BACKUP_DAY" ]; then
+    cp "$NEW_BACKUP" "${BACKUP_DIR}/${MONTHLY_PREFIX}-${DATE_STR}.${EXTENSION}"
+fi
+
+prune_backups() {
+    pattern="$1"
+    keep_count="$2"
+
+    # List matching files, sort alphabetically (oldest first),
+    # select all but the newest 'keep_count' files, and delete them safely.
+    find "$BACKUP_DIR" -maxdepth 1 -name "$pattern" -type f |
+        sort |
+        head -n -"$keep_count" |
+        while IFS= read -r file; do
+            [ -n "$file" ] && rm -f "$file"
+        done
+}
+
+# Prune old backups
+prune_backups "${DAILY_PREFIX}-${DATE_PATTERN}.${EXTENSION}" "$KEEP_DAILY_BACKUPS"
+prune_backups "${WEEKLY_PREFIX}-${DATE_PATTERN}.${EXTENSION}" "$KEEP_WEEKLY_BACKUPS"
+prune_backups "${MONTHLY_PREFIX}-${DATE_PATTERN}.${EXTENSION}" "$KEEP_MONTHLY_BACKUPS"
